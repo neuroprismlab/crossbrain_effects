@@ -8,11 +8,18 @@ library(metafor)
 library(tibble) # for rownames_to_column
 library(bayesmeta)
 
+# fitting is done by estimate_effex_params() (plot_type = "mv") from the EffeX pipeline
+source('/Users/stephanienoble/Library/CloudStorage/GoogleDrive-s.noble@northeastern.edu/My Drive/Lab/xMore/Software/scripts/R/myscripts/effect_size/crossbrain_effects/effex_mude_pipeline.R')
+library(ggrepel) # used by estimate_effex_params() for meta labels
+fit_plot_dir <- file.path(tempdir(), "spatial_fit_plots") # estimate_effex_params() always writes its own fit plots
+dir.create(fit_plot_dir, showWarnings = FALSE, recursive = TRUE)
+
 ### Set params & filenames
 pooling_type <- "none"
-motion_type <- "regression"
+motion_type <- "threshold"
 multi_string <- "multi" # "multi" or "mv\\.none"
 use_high_sample_size_only <- FALSE
+use_bayesian_fit <- FALSE
 
 # /Users/stephanienoble/
 data_dir <- '/Users/stephanienoble/Library/CloudStorage/GoogleDrive-s.noble@northeastern.edu/My\ Drive/Lab/xMore/Software/scripts/R/myscripts/effect_size/BrainEffeX_utils/inst/meta/'
@@ -202,56 +209,33 @@ for (this_extent in spatial_extents) {
 
 ##### FIT PARAMS ####
 
-# Mirrors the plot_type == "mv" bayesian branch of estimate_params() in crossbrain_effect_estimator.R:
-# intercept-only bmr() with category as one-hot fixed effect (the mean mv effect, so no k^2/n term)
-fit_params_bayes <- function(df, d_var) {
+# Wrapper around estimate_effex_params(plot_type = "mv", use_bayesian_fit = TRUE); returns the same
+# list of 1-row data frames (est, lwr, upr) per category as the previous local implementation.
+fit_params_mv <- function(df, d_var, fn_label = "spatial", use_bayesian_fit = TRUE) {
   
-  # uniform tau prior can give a divergent posterior integral; retry with shrinkage prior
-  fit_bmr <- function(y, sigma, X, labels) {
-    tryCatch(
-      bmr(y = y, sigma = sigma, X = X, labels = labels, tau.prior = "uniform"),
-      error = function(e) {
-        if (grepl("divergent", conditionMessage(e), ignore.case = TRUE)) {
-          warning(paste0("bmr() with uniform tau prior failed; retrying with shrinkage prior. Original error: ", conditionMessage(e)))
-          return(bmr(y = y, sigma = sigma, X = X, labels = labels, tau.prior = "shrinkage"))
-        }
-        stop(e)
-      }
-    )
-  }
+  df_fit <- data.frame(
+    name = df$name,
+    n = df$n,
+    ksq = df$k2,
+    dataset = as.character(df$dataset),
+    overarching_category = df$overarching_category,
+    mv = df$d,
+    vi_mv = d_var,
+    stringsAsFactors = FALSE
+  )
   
-  # bmr() may rename columns containing spaces
-  resolve_col <- function(name, choices) {
-    if (name %in% choices) return(name)
-    hit <- choices[make.names(choices) == make.names(name)]
-    if (length(hit) == 1) return(hit)
-    return(NA_character_)
-  }
-  
-  keep <- !is.na(df$d) & !is.na(d_var)
-  df_keep <- droplevels(df[keep, ])
-  X <- model.matrix(~ 0 + overarching_category, data = df_keep)
-  colnames(X) <- levels(df_keep$overarching_category)
-  
-  fit <- fit_bmr(y = df$d[keep],
-                 sigma = sqrt(d_var[keep]),
-                 X = X,
-                 labels = df$name[keep])
-  post <- fit$summary
+  res <- estimate_effex_params(df_fit, df_fit[0, ], n_pts = 100,
+                         main_title = paste0("Multivariate effects (", fn_label, ")"),
+                         fn = file.path(fit_plot_dir, fn_label),
+                         plot_type = "mv", use_bayesian_fit = use_bayesian_fit,
+                         plot_params = list(estimate_fits = list(base_width = 5, base_height = 4)))
   
   model_params <- list()
-  for (cat in colnames(X)) {
-    col <- resolve_col(cat, colnames(post))
-    if (is.na(col)) {
-      warning(paste0("Category '", cat, "' not found in bmr() summary -- excluding."))
-      next
-    }
-    model_params[[cat]] <- data.frame(
-      est = post["mean", col],
-      lwr = post["95% lower", col],
-      upr = post["95% upper", col],
-      row.names = paste0(cat, "_intercept")
-    )
+  for (i in seq_len(nrow(res))) {
+    cat <- sub("_intercept$", "", rownames(res)[i])
+    model_params[[cat]] <- data.frame(est = res$est[i], lwr = res$lwr[i], upr = res$upr[i],
+                                      phi2_est = res$phi2_est[i], phi2_lwr = res$phi2_lwr[i], phi2_upr = res$phi2_upr[i],
+                                      row.names = paste0(cat, "_intercept"))
   }
   model_params
 }
@@ -304,7 +288,7 @@ for (this_extent in spatial_extents) {
   }
   
 
-  model_params <- fit_params_bayes(df, d_var)
+  model_params <- fit_params_mv(df, d_var, paste0("main_", this_extent), use_bayesian_fit)
   
   ### rename model params to model_params_<extent>
   assign(paste0("model_params_", this_extent), model_params)
@@ -322,13 +306,14 @@ build_predictions_mat <- function(model_params, extent = NULL) {
     est_cat <- model_params$est[idx][1]
     lwr_cat <- model_params$lwr[idx][1]
     upr_cat <- model_params$upr[idx][1]
+    phi2_cat <- model_params$phi2_est[idx][1]
 
-    # constant line (intercept-only mv model)
+    # band is the intercept interval shifted by the slope estimate (ignores slope uncertainty)
     pred_df <- data.frame(
       X = ndivk2_seq,
-      preds = rep(est_cat, length(ndivk2_seq)),
-      lwr = rep(lwr_cat, length(ndivk2_seq)),
-      upr = rep(upr_cat, length(ndivk2_seq)),
+      preds = est_cat + phi2_cat / ndivk2_seq,
+      lwr = lwr_cat + phi2_cat / ndivk2_seq,
+      upr = upr_cat + phi2_cat / ndivk2_seq,
       overarching_category = cat
     )
 
@@ -671,8 +656,8 @@ log_differences <- function(df, do_r2, results_dir) {
   }))
   
   diff_df <- all_df %>%
-    filter(extent %in% c(5, 25, 50)) %>%
-    select(category, extent, est) %>%
+    dplyr::filter(extent %in% c(5, 25, 50)) %>%
+    dplyr::select(category, extent, est) %>% # namespaced: MASS::select masks dplyr's if MASS is attached
     pivot_wider(names_from = extent, values_from = est) %>%
     mutate(diff_50 = `50` - `5`, diff_25 = `25` - `5`) %>%
     mutate(percent_increase_50 = (`50` - `5`) / abs(`5`) * 100,
@@ -700,7 +685,8 @@ compute_motion_results <- function(motion_type_local,
                                    data_dir,
                                    spatial_extents,
                                    categories,
-                                   use_high_sample_size_only = FALSE) {
+                                   use_high_sample_size_only = FALSE,
+                                   use_bayesian_fit = TRUE) {
 
   extract_metric <- function(dat, metric, pooling_type, motion_type) {
     unlist(lapply(dat, function(x) {
@@ -833,7 +819,7 @@ compute_motion_results <- function(motion_type_local,
       d_var[is.na(df$n) | df$n <= 2000] <- 15 * d_var[is.na(df$n) | df$n <= 2000]
     }
 
-    model_params <- fit_params_bayes(df, d_var)
+    model_params <- fit_params_mv(df, d_var, paste0(motion_type_local, "_", this_extent), use_bayesian_fit)
 
     model_params_by_extent[[this_extent]] <- model_params
     model_params_list_local[[this_extent]] <- do.call(rbind, model_params) %>%
@@ -880,7 +866,8 @@ motion_results_reg <- compute_motion_results(
   data_dir = data_dir,
   spatial_extents = spatial_extents,
   categories = categories,
-  use_high_sample_size_only = use_high_sample_size_only
+  use_high_sample_size_only = use_high_sample_size_only,
+  use_bayesian_fit = use_bayesian_fit
 )
 
 motion_results_threshold <- compute_motion_results(
@@ -889,7 +876,8 @@ motion_results_threshold <- compute_motion_results(
   data_dir = data_dir,
   spatial_extents = spatial_extents,
   categories = categories,
-  use_high_sample_size_only = use_high_sample_size_only
+  use_high_sample_size_only = use_high_sample_size_only,
+  use_bayesian_fit = use_bayesian_fit
 )
 
 study_level_data_list_reg <- motion_results_reg$study_level_data_list
