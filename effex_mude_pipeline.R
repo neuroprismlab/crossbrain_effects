@@ -17,12 +17,25 @@
 #' @examples
 #' # Example usage
 #' \dontrun{
-#' estimate_xb_effects(estimate = 'd', fn_basedir = 'results/', v_data = v)
+#' run_effex_mude_pipeline(estimate = 'd', fn_basedir = 'results/', v_data = v)
 #' }
+
+# ------------- SETUP -------------------------
+
+# core meta-analytic effect size estimator (reusable without this file); located next to this script
+.xb_script_dir <- local({
+  f <- NULL
+  for (i in rev(seq_len(sys.nframe()))) { # innermost source() frame
+    if (exists("ofile", envir = sys.frame(i), inherits = FALSE)) { f <- get("ofile", envir = sys.frame(i)); break }
+  }
+  if (!is.null(f)) dirname(normalizePath(f)) else if (exists("script_path")) dirname(normalizePath(script_path)) else getwd()
+})
+source(file.path(.xb_script_dir, "mude_estimator.R"))
 
 # ------------- MAIN -------------------------
 
-estimate_xb_effects <- function(estimate = 'd', fn_basedir, v_data, combo_name, use_bayesian_fit = FALSE, save_plots = TRUE) {
+run_effex_mude_pipeline <- function(estimate = 'd', fn_basedir, v_data, combo_name, use_bayesian_fit = FALSE, save_plots = TRUE,
+                                    more_study_summaries = FALSE) {
   
   ## Setup
   
@@ -82,6 +95,13 @@ estimate_xb_effects <- function(estimate = 'd', fn_basedir, v_data, combo_name, 
   
   # 1. using individual studies
   summary_data <- get_study_summaries(v_data$data, v_data$study, estimate, combo_name)
+  
+  # optional: per-study normality test, Q-Q plots, standardized mean, and characteristic magnitude
+  if (more_study_summaries) {
+    study_level_summary <- get_more_study_summaries(v_data$data, v_data$study, estimate, combo_name,
+                                                             fn_basedir = file.path(fn_basedir, "study_level_summaries"),
+                                                             save_outputs = save_plots)
+  }
   summary_data_cons <- summary_data
   summary_data_cons$mean <- summary_data_cons$mean_cons
   summary_data_cons$var_xv <- summary_data_cons$var_xv_cons
@@ -122,7 +142,6 @@ estimate_xb_effects <- function(estimate = 'd', fn_basedir, v_data, combo_name, 
     v_data$meta_category$study$n_studies[[i]] <- length(included_study_names)
     
     v_data$meta_category$study$n <- vector("list", length(v_data$meta_category$study$name))
-    # for (i in seq_along(v_data$meta_category$study$name)) {
     meta_datasets <- v_data$meta_category$study$dataset[[i]]
     unique_datasets <- unique(meta_datasets)
     unique_n <- 0
@@ -131,7 +150,6 @@ estimate_xb_effects <- function(estimate = 'd', fn_basedir, v_data, combo_name, 
       if (length(n_vals) > 0) {
         unique_n <- unique_n + max(n_vals, na.rm = TRUE)
       }
-      # else do nothing (skip if no n)
     }
     
     # go through each field in v_data$meta_category$data
@@ -155,8 +173,6 @@ estimate_xb_effects <- function(estimate = 'd', fn_basedir, v_data, combo_name, 
       stat_type_counts <- table(stat_types_in_meta)
       v_data$meta_category$study$orig_stat_type[[i]] <- names(which.max(stat_type_counts))
     }
-    
-    # }
   }
   names(v_data$meta_category$study$dataset) <- v_data$meta_category$study$name
   names(v_data$meta_category$study$each_n) <- v_data$meta_category$study$name
@@ -195,23 +211,12 @@ estimate_xb_effects <- function(estimate = 'd', fn_basedir, v_data, combo_name, 
   # Estimate effect sizes & plot param estimation plot
   # - mass univariate (corrected cross-brain distribution)
   res_fn_basename <- paste0(fn_basedir,'point')
-  # res_fn <- paste0(res_fn_basename,'_res.Rdata')
-  # if (file.exists(res_fn)) { # first try to load file if exists
-  #   load(res_fn)
-  # } else { ## df, df_meta, n_pts, main_title, fn, plot_type = "crossvariable", plot_params = NULL
-  all_res <- estimate_params(summary_data, summary_data__meta,  n_pts, "Parameter Estimation Plot: Cross-Brain Effects", res_fn_basename, use_bayesian_fit = use_bayesian_fit, plot_params = plot_params)
-  #res is only est lwr upr
+  all_res <- estimate_effex_params(summary_data, summary_data__meta,  n_pts, "Parameter Estimation Plot: Cross-Brain Effects", res_fn_basename, use_bayesian_fit = use_bayesian_fit, plot_params = plot_params, save_plots = save_plots)
   res <- all_res[c("est", "lwr", "upr")]
   phi2 <- all_res[c("phi2_est", "phi2_lwr", "phi2_upr")]
-  # }
   # - multivariate
   res_fn_mv_basename <- paste0(fn_basedir,'mv_est')
-  # res_fn_mv <- paste0(res_fn_mv_basename,'_res.Rdata')
-  # if (file.exists(res_fn_mv)) {
-  #   res_mv <- get(load(res_fn_mv))
-  # } else {
-  res_mv <- estimate_params(summary_data, summary_data__meta,  n_pts, "Parameter Estimation Plot: Multivariate Effects", res_fn_mv_basename, plot_type = "mv", use_bayesian_fit = use_bayesian_fit, plot_params = plot_params)
-  # }
+  res_mv <- estimate_effex_params(summary_data, summary_data__meta,  n_pts, "Parameter Estimation Plot: Multivariate Effects", res_fn_mv_basename, plot_type = "mv", use_bayesian_fit = use_bayesian_fit, plot_params = plot_params, save_plots = save_plots)
   
   # Make density plots
   sigmas_master <- plot_densities(res, res_mv,  n_pts, fn_basedir, cat_colors, save_plots, plot_params = plot_params)
@@ -239,21 +244,10 @@ estimate_xb_effects <- function(estimate = 'd', fn_basedir, v_data, combo_name, 
   # Power mismatch plots
   plot_proportion_difference(sigmas_master, phi2, cat_colors, fn_basedir)
   
-  # # Req'd n plots:
-  # # - mass univariate
-  # required_n_df <- make_required_n_df(n_pts, sigmas_master, do_mv = FALSE)
-  # plot_required_n_panel(required_n_df, do_mv = FALSE, cat_colors,fn_basedir)
-  # 
-  # # - multivariate
-  # required_n_df_mv <- make_required_n_df(n_pts, sigmas_master, res_mv = res_mv, do_mv = TRUE)
-  # plot_required_n_panel(required_n_df_mv, do_mv = TRUE, cat_colors,fn_basedir)
-  
-  
-  
   if (plot_extra) {
     # conservative and large n
-    res_cons <- estimate_params(summary_data_cons, summary_data_cons__meta,  n_pts, "Conservative Estimates", paste0(fn_basedir,'extra/cons'), use_bayesian_fit = use_bayesian_fit, plot_params = plot_params)
-    res_large <- estimate_params(summary_data[summary_data$n > n_large_threshold,], summary_data__meta[summary_data__meta$n > n_large_threshold,], n_pts, "Point Estimates (n > 900)", paste0(fn_basedir,'extra/point_n900'), use_bayesian_fit = use_bayesian_fit, plot_params = plot_params)
+    res_cons <- estimate_effex_params(summary_data_cons, summary_data_cons__meta,  n_pts, "Conservative Estimates", paste0(fn_basedir,'extra/cons'), use_bayesian_fit = use_bayesian_fit, plot_params = plot_params, save_plots = save_plots)
+    res_large <- estimate_effex_params(summary_data[summary_data$n > n_large_threshold,], summary_data__meta[summary_data__meta$n > n_large_threshold,], n_pts, "Point Estimates (n > 900)", paste0(fn_basedir,'extra/point_n900'), use_bayesian_fit = use_bayesian_fit, plot_params = plot_params, save_plots = save_plots)
   }
   
   
@@ -282,24 +276,6 @@ get_characteristic_magnitude_for_sd <- function(mean, sd) {
     sd_emp <- sd_emp + 0.001
   }
   return(sd_emp)
-}
-
-# effect size standard error functions
-
-d_se <- function(d, n1, n2 = NULL) {
-  if (is.null(n2)) { # one-sample
-    se <- sqrt(1 / n1 + (d^2 / (2 * n1)))
-  } else { # two-sample
-    se <- sqrt((n1 + n2) / (n1 * n2) + (d^2 / (2 * (n1 + n2))))
-  }
-  return(se)
-}
-
-r_sq_se <- function(r_sq, n) {
-  r <- sqrt(r_sq)
-  se_r <- sqrt((1 - r^2) / (n - 2));
-  se <- se_r^2
-  return(se)
 }
 
 # power functions - provided by Thomas Nichols
@@ -416,8 +392,6 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
   
   for (i in seq_along(data)) {
     
-    # print(paste0('Processing study: ', study$name[i]))
-    
     # 1. Get point estimate mean and sd across vars
     
     # to get d, check whether dim is null (nested list)
@@ -431,9 +405,7 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
     d_var_xv[i] <- var(d)
     d_var_xv__emp[i] <- (get_characteristic_magnitude_for_sd(d_mean[i], sqrt(d_var_xv[i])))^2
     
-    # 2. Get conservative estimate mean and sd across vars
-    # from prep_data_for_plot.R
-    # omitting na check in mean and sd and downsampling
+    # 2. Get conservative estimate mean and sd across vars (from prep_data_for_plot.R; no na check or downsampling)
     
     # unlist sim CIs if list
     if (is.list(data[[i]][[combo_name]][[ci_lb]])) {
@@ -446,20 +418,12 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
     data[[i]][[combo_name]][[ci_lb]] <- data[[i]][[combo_name]][[ci_lb]][!na_idx]
     data[[i]][[combo_name]][[ci_ub]] <- data[[i]][[combo_name]][[ci_ub]][!na_idx]
     
-    # get mask - already pre-masked
-    # if (combo_name %in% names(masks[[i]])) { # meta-analysis
-    #   mask <- masks[[i]][[combo_name]]$mask
-    # } else { # individual study
-    #   mask <- masks[[i]]$mask
-    # }
-    # if (sum(mask) < length(data[[i]][[combo_name]][[estimate]])) {
-    #   sorted_indices <- which(mask == 1)[order(data[[i]][[combo_name]][[estimate]][mask])]
-    # } else {
+    # data are already pre-masked
     sorted_indices <- order(data[[i]][[combo_name]][[estimate]])
-    # }
     
     # sort data from smallest to largest effect size
     sorted_estimate <- data[[i]][[combo_name]][[estimate]][sorted_indices]
+    m <- length(sorted_estimate)
     sorted_upper_bounds <- data[[i]][[combo_name]][[ci_ub]][sorted_indices]
     sorted_lower_bounds <- data[[i]][[combo_name]][[ci_lb]][sorted_indices]
     
@@ -479,11 +443,6 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
     mv_combo_name <- gsub("mv.none", "mv.multi", combo_name) # get multivariate combo name
     all_combos <- names(data[[i]])
     mv_combo_idx <- grep(mv_combo_name, all_combos)
-    # if doesn't exist, replace motion.xxx. with motion.threshold.
-    # if (length(mv_combo_idx) == 0) {
-    #   mv_combo_name_alt <- gsub("motion\\.[^\\.]+\\.", "motion.threshold.", mv_combo_name)
-    #   mv_combo_idx <- grep(mv_combo_name_alt, all_combos)
-    # }
     mv_combo_name <- all_combos[mv_combo_idx]
     d_mv[i] <- data[[i]][[mv_combo_name]]$d
     d_mv_lb[i] <- data[[i]][[mv_combo_name]]$sim_ci_lb
@@ -496,8 +455,8 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
         d_n[i] <- data[[i]][[combo_name]]$n1 + data[[i]][[combo_name]]$n2
         # get var for meta
         if (estimate == "d") {
-          vi[i] <- d_se(d_var_xv[i], data[[i]][[combo_name]]$n1, data[[i]][[combo_name]]$n2)^2
-          vi_var_xv__emp[i] <- d_se(d_var_xv__emp[i], data[[i]][[combo_name]]$n1, data[[i]][[combo_name]]$n2)^2
+          vi[i] <- s2_se(d_var_xv[i], m, data[[i]][[combo_name]]$n1, data[[i]][[combo_name]]$n2)^2
+          vi_var_xv__emp[i] <- s2_se(d_var_xv__emp[i], m, data[[i]][[combo_name]]$n1, data[[i]][[combo_name]]$n2)^2
           vi_mv[i] <- d_se(d_mv[i], data[[i]][[combo_name]]$n1, data[[i]][[combo_name]]$n2)^2
         } else if (estimate == "r_sq") {
           vi[i] <- r_sq_se(d_var_xv[i], data[[i]][[combo_name]]$n1 + data[[i]][[combo_name]]$n2)^2
@@ -505,10 +464,7 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
           vi_mv[i] <- r_sq_se(d_mv[i], data[[i]][[combo_name]]$n1 + data[[i]][[combo_name]]$n2)^2
         }
       } else {
-        # TODO: for the meta-analytic results, we should really just get the results from the confidence intervals,
-        # since these come directly from the meta-analysis. For now, we don't use the variances previously calculated
-        # from the meta-analysis for the meta-regression below, so we will ignore
-        # (add helper alongside other se estimators below)
+        # TODO: meta-analytic variances should come from the meta CIs; they are unused downstream, so left NA
         d_n[i] <- data[[i]][[combo_name]]$n
         vi[i] <- NA
         vi_var_xv__emp[i] <- NA
@@ -516,17 +472,16 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
       }
       d_ksq[i] <- 4
     } else if (study$orig_stat_type[[i]] == "t" || study$orig_stat_type[[i]] == "r") {
-      # if (!is.null(data[[i]][[combo_name]]$n)) {
       d_n[i] <- data[[i]][[combo_name]]$n
       if (estimate == "d") {
         if (study$orig_stat_type[[i]] == "r") { # treat as 2-sample t-test
-          vi[i] <- d_se(d_var_xv[i], d_n[i]/2, d_n[i]/2)^2
-          vi_var_xv__emp[i] <- d_se(d_var_xv__emp[i], d_n[i]/2, d_n[i]/2)^2
+          vi[i] <- s2_se(d_var_xv[i], m, d_n[i]/2, d_n[i]/2)^2
+          vi_var_xv__emp[i] <- s2_se(d_var_xv__emp[i], m, d_n[i]/2, d_n[i]/2)^2
           vi_mv[i] <- d_se(d_mv[i], d_n[i]/2, d_n[i]/2)^2
           d_ksq[i] <- 4
         } else { # normal 1-sample t-test
-          vi[i] <- d_se(d_var_xv[i], d_n[i])^2
-          vi_var_xv__emp[i] <- d_se(d_var_xv__emp[i], d_n[i])^2
+          vi[i] <- s2_se(d_var_xv[i], m, d_n[i])^2
+          vi_var_xv__emp[i] <- s2_se(d_var_xv__emp[i], m, d_n[i])^2
           vi_mv[i] <- d_se(d_mv[i], d_n[i])^2
           d_ksq[i] <- 1
         }
@@ -540,15 +495,11 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
       d_n[i] <- NA
     }
     
-    # d_biased_sd[i] <- sd(d) * sqrt((length(d) - 1) / length(d)) # biased sd - doesn'd change results
-    
     # test for normality (usually light- or heavy-tailed, some approximately normal)
     if (length(sorted_estimate) > 1) {
       k <- min(5000, length(sorted_estimate))  # max 5000 variables for shapiro test
       d_subset <- sorted_estimate[seq(1, length(sorted_estimate), length.out = k)]
       shapiro[i] <- shapiro.test(d_subset)$p.value # p-value < 2e-16 -> not normal
-      # shapiro[i] <- ks.test(sorted_estimate,'pnorm',mean=mean(sorted_estimate),sd=sd(sorted_estimate))$p.value # p-value < 2e-16 -> not normal
-      # qqnorm(d, pch=20, cex=0.5); qqline(d) # visualize
     } else {
       shapiro[i] <- NA # not enough data to test
     }
@@ -563,7 +514,7 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
     df$n_studies <- study$n_studies
   }
   
-  # add reference type to dataset to distinguish data used for act from data used for FC (encompasses substantially different processing that should be nested within ref category)
+  # distinguish act from FC data by ref (substantially different processing, so nested within ref category)
   df <- df %>%
     mutate(dataset = paste(dataset, ref, sep = "_"))
   
@@ -571,7 +522,6 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
     mutate(overarching_category = case_when(
       category %in% c("biometric", "sex (demographic)", "age (demographic)") ~ "physical",
       category %in% c("cognitive", "psychiatric") ~ "psychological",
-      # category == "cognitive (task)" ~ "task (within-sub)",
       category == "cognitive (task)" & !grepl("voxel", ref) ~ "task connectivity",
       category == "cognitive (task)" & grepl("voxel", ref) ~ "task activation",
       TRUE ~ "other"
@@ -582,405 +532,159 @@ get_study_summaries <- function(data, study, estimate, combo_name) {
   
 }
 
+# Distribution checks across each study's tests (d values), for all studies at once:
+# Shapiro-Wilk p, standardized mean (mean/sd), and characteristic magnitude per study, plus an overall average row.
+# Optionally saves one combined Q-Q plot (one facet per study) and a csv.
+get_more_study_summaries <- function(data, study, estimate, combo_name, fn_basedir = NULL,
+                                             save_outputs = TRUE, max_shapiro_n = 5000, max_qq_points = 1000) {
+
+  if (save_outputs && !is.null(fn_basedir)) dir.create(fn_basedir, recursive = TRUE, showWarnings = FALSE)
+
+  out <- vector("list", length(data))
+  qq_list <- vector("list", length(data))
+
+  for (i in seq_along(data)) {
+    x <- data[[i]][[combo_name]][[estimate]]
+    d <- if (is.null(dim(x))) x else x[1, ]
+    d <- as.numeric(d)
+    d <- d[is.finite(d)]
+    study_name <- names(data)[i]
+    
+    d_mean <- if (length(d) > 0) mean(d) else NA_real_
+    d_sd <- if (length(d) > 1) sd(d) else NA_real_
+    
+    # same even subsampling as the shapiro test in get_study_summaries (shapiro.test allows 3-5000 values)
+    shapiro_p <- NA_real_
+    if (length(d) >= 3 && length(unique(d)) > 1) {
+      d_sorted <- sort(d)
+      k <- min(max_shapiro_n, length(d_sorted))
+      shapiro_p <- shapiro.test(d_sorted[seq(1, length(d_sorted), length.out = k)])$p.value
+    }
+    
+    std_mean_diff <- if (is.finite(d_sd) && d_sd > 0) d_mean / d_sd else NA_real_
+    char_magnitude <- if (is.finite(d_mean) && is.finite(d_sd)) get_characteristic_magnitude_for_sd(d_mean, d_sd) else NA_real_
+    char_mag_div_S <- if (is.finite(d_sd) && d_sd > 0) char_magnitude / d_sd else NA_real_
+    M_div_S <- if (is.finite(d_sd) && d_sd > 0) d_mean / d_sd else NA_real_
+    c_upper_bound <- if (is.finite(d_sd) && is.finite(d_mean)) d_mean^2 - d_sd^2/length(d) else NA_real_
+    
+    out[[i]] <- data.frame(name = study_name, n_tests = length(d), mean = d_mean, sd = d_sd,
+                           std_mean_diff = std_mean_diff, shapiro_p = shapiro_p,
+                           char_magnitude = char_magnitude, char_mag_div_S = char_mag_div_S,
+                           M_div_S = M_div_S, c_upper_bound = c_upper_bound,
+                           stringsAsFactors = FALSE)
+    
+    # evenly subsampled points for this study's facet in the combined Q-Q plot
+    if (length(d) >= 3) {
+      d_sorted <- sort(d)
+      d_plot <- d_sorted[unique(round(seq(1, length(d_sorted), length.out = min(max_qq_points, length(d_sorted)))))]
+      qq_list[[i]] <- data.frame(d = d_plot,
+                                 label = sprintf("%s\nShapiro p = %.2g; mean/sd = %.2f", study_name, shapiro_p, std_mean_diff),
+                                 stringsAsFactors = FALSE)
+    }
+  }
+
+  res <- do.call(rbind, out)
+
+  # overall average across studies (Shapiro p left NA: averaging p-values isn't meaningful)
+  # avg_row <- data.frame(name = "average", n_tests = mean(res$n_tests), mean = mean(res$mean, na.rm = TRUE),
+  #                       sd = mean(res$sd, na.rm = TRUE), std_mean_diff = mean(res$std_mean_diff, na.rm = TRUE),
+  #                       shapiro_p = NA_real_, char_magnitude = mean(res$char_magnitude, na.rm = TRUE),
+  #                       char_mag_div_S = mean(res$char_mag_div_S, na.rm = TRUE),
+  #                       M_div_S = mean(res$M_div_S, na.rm = TRUE), c_upper_bound = mean(res$c_upper_bound, na.rm = TRUE),
+  #                       stringsAsFactors = FALSE)
+  # summaries from each column
+  temp <- res[, !names(res) %in% c("name", "shapiro_p")]
+  summary_rows <- data.frame(mean = colMeans(temp, na.rm = TRUE),
+                             sd = apply(temp, 2, sd, na.rm = TRUE),
+                             min = apply(temp, 2, min, na.rm = TRUE),
+                             max = apply(temp, 2, max, na.rm = TRUE),
+                             median = apply(temp, 2, median, na.rm = TRUE))
+  summary_rows <- cbind(name = names(summary_rows), shapiro_p = NA_real_, t(summary_rows))
+  summary_rows <- summary_rows[, names(res)]
+                          
+  res_with_avg <- rbind(res, summary_rows)
+
+  if (save_outputs && !is.null(fn_basedir)) {
+    write.csv(res_with_avg, file.path(fn_basedir, "study_distribution_summaries.csv"), row.names = FALSE)
+
+    # combined Q-Q plot: one facet per study
+    qq_df <- do.call(rbind, qq_list)
+    if (!is.null(qq_df) && nrow(qq_df) > 0) {
+      qq_df$label <- factor(qq_df$label, levels = unique(qq_df$label)) # keep study order
+      n_facets <- nlevels(qq_df$label)
+      n_col <- ceiling(sqrt(n_facets))
+      n_row <- ceiling(n_facets / n_col)
+      p <- ggplot(qq_df, aes(sample = d)) +
+        stat_qq(size = 0.3) +
+        stat_qq_line(color = "red") +
+        facet_wrap(~label, ncol = n_col, scales = "free_y") +
+        labs(x = "Theoretical quantiles", y = paste0("Observed ", estimate)) +
+        theme_bw() +
+        theme(strip.text = element_text(size = 6))
+      ggsave(file.path(fn_basedir, "qq_plots_all_studies.pdf"), p,
+             width = 2.5 * n_col, height = 2.5 * n_row, limitsize = FALSE)
+    }
+  }
+
+  res_with_avg
+}
+
 
 ########### Estimate Parameters & Plot Fits ########### 
 
-# Function for plotting effect sizes (mean, sd, n) for each study - point est and conservative  
+# Estimate MUDE / multivariate effect parameters (via estimate_mude) and plot the fits  
 
-estimate_params <- function(df, df_meta, n_pts, main_title, fn, plot_type = "crossvariable", use_bayesian_fit = FALSE, plot_params = NULL) {
+estimate_effex_params <- function(df, df_meta, n_pts, main_title, fn, plot_type = "mude", use_bayesian_fit = FALSE, plot_params = NULL, save_plots = TRUE) {
   
   print(paste0('Fitting lines for ', main_title))
   
-  # params
   ndivk_max_extra_padding <- 1000 # so plot xlim extend a bit beyond max n
-  use_var_xv__emp <- FALSE
-  fit_base_width <- plot_params$estimate_fits$base_width
-  fit_base_height <- plot_params$estimate_fits$base_height
   
-  # Determine y variable and settings based on plot_type
-  if (plot_type == "crossvariable") {
+  # outcome column, its sampling-variance column, and axis settings by plot_type
+  if (plot_type == "mude") {
     y_var <- "var_xv"
+    v_var <- "vi_var_xv"
     y_label <- expression("Observed cross-brain effect variance (var("*hat(theta)*"))")
     y_limits <- c(-0.021, 0.155)
-  } else if (plot_type == "mv") { # note: all the same procedures here can also be used for the univariate case, just need to change the "mv" variable
+  } else if (plot_type == "mv") {
     y_var <- "mv"
+    v_var <- "vi_mv"
     y_label <- expression("Observed multivariate effect ("*hat(theta)*")")
     y_limits <- NULL  # Let ggplot auto-scale
   } else {
-    stop("plot_type must be either 'crossvariable' or 'mv'")
+    stop("plot_type must be either 'mude' or 'mv'")
   }
   
   # sort by sample size
   df <- df[order(df$n/df$ksq, decreasing = FALSE), ]
   
-  # set ndivk_max_plt to the maximum observed sample size in df (fallback to large default if unavailable)
+  # grid of n/k^2 values for the fit lines (up to the largest observed n plus padding)
   ndivk_min_plt <- 10
   ndivk_max_plt <- max(df$n, na.rm = TRUE) + ndivk_max_extra_padding
-  
-  # interpolate predictions for all n (use plotted max n only)
-  # NOTE: this used to be recomputed inside the add_meta loop below (identically,
-  # every time) -- moved up here since it doesn't depend on add_meta.
   ndivk__seq <- seq(ndivk_min_plt, ndivk_max_plt, length.out = n_pts)
   
-  # set up for each overarching category
-  unique_cats <- unique(df$overarching_category)
-  # # if 'task activation' exists in unique_cats, make it come right after 'task connectivity'
-  # if ("task activation" %in% unique_cats) {
-  #   unique_cats <- c(setdiff(unique_cats, "task connectivity"), "task connectivity")
-  #   unique_cats <- c(setdiff(unique_cats, "task activation"), "task activation")
-  # }
+  fit <- estimate_mude(y = df[[y_var]], v = df[[v_var]], ksq = df$ksq, n = df$n,
+                       category = df$overarching_category, dataset = df$dataset, labels = df$name,
+                       type = plot_type, method = if (use_bayesian_fit) "bayesian" else "frequentist",
+                       x_pred = ndivk__seq)
+  res <- fit$res
   
-  # fit meta-analysis nesting studies by dataset and overarching category
+  plot_mude_fit(df, df_meta, fit$predicted_y, ndivk__seq, y_var, y_label, y_limits, plot_type, main_title, fn, plot_params, save_plots)
   
-  # bayesmeta's uniform tau prior can be improper for some MV datasets and lead to
-  # "the integral is probably divergent" when integrating the posterior. Retry with
-  # a proper shrinkage prior if that happens.
-  fit_bmr <- function(y, sigma, X, labels) {
-    fit_try <- tryCatch(
-      bmr(y = y, sigma = sigma, X = X, labels = labels, tau.prior = "uniform"),
-      error = function(e) {
-        msg <- conditionMessage(e)
-        if (grepl("integral is probably divergent|divergent", msg, ignore.case = TRUE)) {
-          warning(paste0("bmr() with a uniform tau prior failed due to a divergent posterior integral; retrying with a shrinkage tau prior. Original error: ", msg))
-          return(bmr(y = y, sigma = sigma, X = X, labels = labels, tau.prior = "shrinkage"))
-        }
-        stop(msg)
-      }
-    )
-    return(fit_try)
-  }
-  
-  # setup grouping variables (used by the frequentist rma.mv nesting)
-  df$dataset_nested <- interaction(df$overarching_category, df$dataset, drop = TRUE)
-  
-  if (plot_type == "mv") {
-    if (use_bayesian_fit) {
-      # NOTE: bmr() has no equivalent of the category/dataset_nested nesting (pools heterogeneity into a single tau).
-      # Category is entered as a fixed effect (one-hot columns in X), and each coefficients is obtained from posterior summary.
-      
-      keep <- !is.na(df$mv) & !is.na(df$vi_mv)
-      df_keep <- droplevels(df[keep, ])
-      X_bayes <- model.matrix(~ 0 + overarching_category, data = df_keep)
-      colnames(X_bayes) <- levels(df_keep$overarching_category)
-      print("  Fitting bmr() [mv, intercept-only]...")
-      t0 <- Sys.time()
-      fit_all <- fit_bmr(y = df$mv[keep],
-                         sigma = sqrt(df$vi_mv[keep]),
-                         X = X_bayes,
-                         labels = df$name[keep])
-      print(paste0("    ...done in ", round(difftime(Sys.time(), t0, units = "secs"), 1), " sec"))
-    } else {
-      fit_all <- rma.mv(yi = mv, 
-                        V = vi_mv,  # approximate variance from CI
-                        random = ~ 1 | overarching_category/dataset_nested,
-                        data = df,
-                        method = "REML")
-    }
-    
-  } else {
-    # NOTE: y_var/v_var below used to be overwritten with the actual numeric
-    # data vectors here, clobbering the column-name STRING that y_var holds
-    # above (used in aes_string() for plotting). That "worked" by accident
-    # for the main df layer (same row count as the data), but broke the
-    # df_meta overlay layer (different row count) with a check_aesthetics
-    # length-mismatch error. Using separate y_vals/v_vals for the fit data
-    # keeps y_var as the plotting column name throughout.
-    if (use_var_xv__emp) {
-      y_vals <- df$var_xv__emp
-      v_vals <- df$vi_var_xv__emp
-    } else {
-      y_vals <- df$var_xv
-      v_vals <- df$vi_var_xv
-    }
-    
-    if (use_bayesian_fit) {
-      keep <- !is.na(y_vals) & !is.na(v_vals) & !is.na(df$ksq) & !is.na(df$n)
-      df_keep <- droplevels(df[keep, ])
-      X_cat <- model.matrix(~ 0 + overarching_category, data = df_keep)
-      colnames(X_cat) <- levels(df_keep$overarching_category)
-      # if (estimate_ksq_div_n_adj) {
-      #   X_bayes <- cbind(X_cat, "invn" = (df$ksq / df$n)[keep])  # slope shared across categories
-      #   y_bayes <- y_vals[keep]
-      X_bayes <- X_cat
-      y_bayes <- y_vals[keep] - (df$ksq / df$n)[keep]
-      print("  Fitting bmr() [crossvariable]...")
-      t0 <- Sys.time()
-      fit_all <- fit_bmr(y = y_bayes, sigma = sqrt(v_vals[keep]),
-                         X = X_bayes,
-                         labels = df$name[keep])
-      print(paste0("    ...done in ", round(difftime(Sys.time(), t0, units = "secs"), 1), " sec"))
-    } else {
-      if (use_var_xv__emp) {
-        # if (estimate_ksq_div_n_adj) {
-        #   fit_all <- rma.mv(yi = var_xv__emp,
-        #                     V = vi_var_xv__emp,
-        #                     mods = ~ I(ksq/n),
-        #                     random = ~ 1 | overarching_category/dataset_nested,
-        #                     data = df,
-        #                     method = "REML")
-        df$y_bias_corrected <- df$var_xv__emp - df$ksq / df$n
-        fit_all <- rma.mv(yi = y_bias_corrected,
-                          V = vi_var_xv__emp,
-                          random = ~ 1 | overarching_category/dataset_nested,
-                          data = df,
-                          method = "REML")
-        
-      } else {
-        # if (estimate_ksq_div_n_adj) {
-        #   fit_all <- rma.mv(yi = var_xv,
-        #                     V = vi_var_xv,
-        #                     mods = ~ I(ksq/n),
-        #                     random = ~ 1 | overarching_category/dataset_nested,
-        #                     data = df,
-        #                     method = "REML")
+  save(res, file = paste0(fn, '_res.Rdata'))
+  return(res)
+}
 
-        df$y_bias_corrected <- df$var_xv - df$ksq / df$n
-        fit_all <- rma.mv(yi = y_bias_corrected,
-                          V = vi_var_xv,
-                          random = ~ 1 | overarching_category,
-                          data = df,
-                          method = "REML")
-      }
-    }
-  }
+# Plot observed values vs n/k^2 with the fitted lines, with and without meta-analysis points.
+plot_mude_fit <- function(df, df_meta, predicted_y, x_pred, y_var, y_label, y_limits, plot_type, main_title, fn, plot_params, save_plots) {
   
-  # ------------------------------------------------------------------
-  # Extract estimates and credible/confidence intervals (also only once).
-  # ------------------------------------------------------------------
-  res <- vector("list", length(unique_cats))
-  names(res) <- unique_cats
-  predicted_y <- vector("list", length(unique_cats))
-  names(predicted_y) <- unique_cats
-  
-  if (use_bayesian_fit) {
-    
-    # bmr(): category is a fixed effect in X (one column per category), so
-    # each category's estimate is read straight off the posterior summary.
-    # NOTE: confirm these row labels match your installed bayesmeta/bmr
-    # version once via: rownames(fit_all$summary); colnames(fit_all$summary)
-    post_summary <- fit_all$summary
-    est_row <- "mean"
-    lwr_row <- "95% lower"
-    upr_row <- "95% upper"
-    
-    # bmr() renames names with spaces internally (somewhere between X_bayes and fit_all$summary)
-    # so below we matches exactly first, then fall back to a make.names()-normalized match to be 
-    # robust to convention is in play (can confirm with colnames(fit_all$summary); colnames(X_bayes), or X_cat)
-    resolve_col <- function(name, choices) {
-      if (name %in% choices) return(name)
-      hit <- choices[make.names(choices) == make.names(name)]
-      if (length(hit) == 1) return(hit)
-      return(NA_character_)
-    }
-    
-    if (plot_type == "mv") {
-      
-      for (cat in unique_cats) {
-        cat_col <- resolve_col(as.character(cat), colnames(post_summary))
-        
-        # Leave res[[cat]]/predicted_y[[cat]] as NULL rather than NA to silently drop those nulls during do.call(rbind, res) rather than tripping over NAs later
-        # more detail: unique_cats is derived from full df, but X_bayes (and thus post_summary's columns) only includes categories that had at least one non-missing row for this estimate/plot_type.
-        if (is.na(cat_col)) {
-          warning(paste0("Category '", as.character(cat), "' has no usable data for this fit (plot_type = '",
-                         plot_type, "') -- excluding from results."))
-          next
-        }
-        
-        cat_est <- post_summary[est_row, cat_col]
-        cat_lwr <- post_summary[lwr_row, cat_col]
-        cat_upr <- post_summary[upr_row, cat_col]
-        
-        res[[cat]] <- data.frame(
-          est = cat_est,
-          lwr = cat_lwr,
-          upr = cat_upr,
-          row.names = paste0(cat, "_intercept")
-        )
-        
-        # Constant line for mv (intercept-only model)
-        predicted_y[[cat]] <- cbind(
-          fit = rep(cat_est, length(ndivk__seq)),
-          lwr = rep(cat_lwr, length(ndivk__seq)),
-          upr = rep(cat_upr, length(ndivk__seq))
-        )
-      }
-      
-    } else {
-      
-      # if (estimate_ksq_div_n_adj) {
-      #   slope_est <- post_summary[est_row, "invn"]
-      #   slope_lwr <- post_summary[lwr_row, "invn"]
-      #   slope_upr <- post_summary[upr_row, "invn"]
-      #   
-      #   # Joint draws are needed when the slope is estimated because predictions
-      #   # combine correlated category and slope posteriors.
-      #   n_draws <- 500
-      #   print(paste0("  Drawing ", n_draws, " posterior samples via rposterior()..."))
-      #   t0 <- Sys.time()
-      #   draws <- fit_all$rposterior(n_draws)
-      #   print(paste0("    ...done in ", round(difftime(Sys.time(), t0, units = "secs"), 1), " sec"))
-      
-      slope_est <- 1
-      slope_lwr <- 1
-      slope_upr <- 1
-      
-      for (cat in unique_cats) {
-        cat_col <- resolve_col(as.character(cat), colnames(post_summary))
-        
-        # as above, set to NULL rather than NA to catch early
-        if (is.na(cat_col)) {
-          warning(paste0("Category '", as.character(cat), "' has no usable data for this fit (plot_type = '",
-                         plot_type, "') -- excluding from results."))
-          next
-        }
-        
-        # if (estimate_ksq_div_n_adj) {
-        #   # draws may use the same (possibly renamed) col names as post_summary, so
-        #   # resolve against draws' own colnames rather than assuming match
-        #   draws_col <- resolve_col(as.character(cat), colnames(draws))
-        #   if (is.na(draws_col)) {
-        #     warning(paste0("Category '", as.character(cat), "' found in post_summary but not in ",
-        #                    "rposterior() draws -- excluding from results. Check colnames(draws) ",
-        #                    "against colnames(fit_all$summary)."))
-        #     next
-        #   }
-        # }
-        
-        # Resolve beta index against X_bayes with same name-normalization fallback.
-        # post_summary and X_bayes can differ in raw column labels (e.g., spaces vs make.names).
-        cat_col_x <- resolve_col(cat_col, colnames(X_bayes))
-        if (is.na(cat_col_x)) {
-          cat_col_x <- resolve_col(as.character(cat), colnames(X_bayes))
-        }
-        if (is.na(cat_col_x)) {
-          warning(paste0("Category '", as.character(cat), "' could not be mapped to X_bayes columns for posterior queries ",
-                         "(plot_type = '", plot_type, "') -- excluding from results."))
-          next
-        }
-        cat_idx <- match(cat_col_x, colnames(X_bayes))
-        cat_est <- post_summary[est_row, cat_col]
-        cat_lwr <- post_summary[lwr_row, cat_col]
-        cat_upr <- post_summary[upr_row, cat_col]
-        negligible_thresh <- 0.001
-        prob_negligible <- fit_all$pposterior(beta = negligible_thresh, which.beta = cat_idx) -
-          fit_all$pposterior(beta = -1*negligible_thresh, which.beta = cat_idx)
-        
-        res[[cat]] <- data.frame(
-          est = cat_est,
-          lwr = cat_lwr,
-          upr = cat_upr,
-          prob_negligible = prob_negligible,
-          phi2_est = slope_est,
-          phi2_lwr = slope_lwr,
-          phi2_upr = slope_upr,
-          row.names = paste0(cat, "_intercept")
-        )
-        
-        # if (estimate_ksq_div_n_adj) {
-        #   pred_draws <- outer(draws[, draws_col], rep(1, length(ndivk__seq))) +
-        #     outer(draws[, "invn"], 1 / ndivk__seq)
-        #   predicted_y[[cat]] <- cbind(
-        #     fit = colMeans(pred_draws),
-        #     lwr = apply(pred_draws, 2, quantile, probs = 0.025),
-        #     upr = apply(pred_draws, 2, quantile, probs = 0.975)
-        #   )
-        
-        intercept_quantiles <- fit_all$qposterior(
-          beta.p = c(0.025, 0.5, 0.975),
-          which.beta = cat_idx
-        )
-        predicted_y[[cat]] <- cbind(
-          fit = intercept_quantiles[2] + 1 / ndivk__seq,
-          lwr = intercept_quantiles[1] + 1 / ndivk__seq,
-          upr = intercept_quantiles[3] + 1 / ndivk__seq
-        )
-      }
-    }
-    
-  } else {
-    
-    # Frequentist (rma.mv) path -- category-specific intercepts via BLUPs,
-    # kept as an alternative/sensitivity estimation procedure.
-    random_effects <- ranef(fit_all)
-    category_effects <- random_effects$overarching_category
-    
-    for (cat in unique_cats) {
-      # Get category-specific intercept (overall + random effect)
-      if (cat %in% rownames(category_effects)) {
-        cat_intercept <- fit_all$beta[1] + category_effects[cat, "intrcpt"]
-        cat_intercept_se <- sqrt(fit_all$vb[1,1] + category_effects[cat, "se"]^2)
-      } else {
-        # If category not found, use overall intercept
-        cat_intercept <- NA
-        cat_intercept_se <- NA
-      }
-      
-      if (plot_type == "mv") {
-        # For intercept-only model
-        res[[cat]] <- data.frame(
-          est = cat_intercept,
-          lwr = cat_intercept - 1.96 * cat_intercept_se,
-          upr = cat_intercept + 1.96 * cat_intercept_se,
-          row.names = paste0(cat, "_intercept")
-        )
-        
-        # Create predicted values (constant line for mv)
-        preds <- rep(cat_intercept, length(ndivk__seq))
-        preds_se <- rep(cat_intercept_se, length(ndivk__seq))
-        lwr <- preds - 1.96 * preds_se
-        upr <- preds + 1.96 * preds_se
-        predicted_y[[cat]] <- cbind(fit = preds, lwr = lwr, upr = upr)
-        
-      } else {
-        # if (estimate_ksq_div_n_adj) {
-        #   # For models with moderators (intercept and slope)
-        #   # Note: slope is the same for all categories (fixed effect)
-        #   slope <- fit_all$beta[2]
-        #   slope_se <- sqrt(fit_all$vb[2,2])
-        
-        slope <- 1
-        slope_se <- 0
-        
-        # Only include intercept in results (not slope)
-        res[[cat]] <- data.frame(
-          est = cat_intercept,
-          lwr = cat_intercept - 1.96 * cat_intercept_se,
-          upr = cat_intercept + 1.96 * cat_intercept_se,
-          phi2_est = slope,
-          phi2_lwr = slope - 1.96 * slope_se,
-          phi2_upr = slope + 1.96 * slope_se,
-          row.names = paste0(cat, "_intercept")
-        )
-        
-        # Create predicted values with category-specific intercept
-        preds <- cat_intercept + slope * 1/ndivk__seq
-        # Standard errors for predictions (more complex with random effects)
-        
-        # if (estimate_ksq_div_n_adj) {
-        #   X_pred <- cbind(1, 1/ndivk__seq)
-        
-        X_pred <- matrix(1, nrow = length(ndivk__seq), ncol = 1)
-       
-        preds_se_fixed <- sqrt(diag(X_pred %*% fit_all$vb %*% t(X_pred)))
-        preds_se <- sqrt(preds_se_fixed^2 + cat_intercept_se^2)
-        lwr <- preds - 1.96 * preds_se
-        upr <- preds + 1.96 * preds_se
-        predicted_y[[cat]] <- cbind(fit = preds, lwr = lwr, upr = upr)
-      }
-    }
-  }
-  
-  # Combine results into single dataframe
-  res <- do.call(rbind, res)
-  
-  # ------------------------------------------------------------------
-  # Plot, optionally adding meta points/labels
-  # ------------------------------------------------------------------
+  fit_base_width <- plot_params$estimate_fits$base_width
+  fit_base_height <- plot_params$estimate_fits$base_height
+  unique_cats <- names(predicted_y)
   
   df$x_plot <- df$n/df$ksq
   x_label <- "n/k^2 (log scale)"
-  # use ndivk_max_plt (prediction max) to set the upper x limit
-  x_limits <- c(ndivk_min_plt, ndivk_max_plt)
+  x_limits <- range(x_pred) # upper limit = largest observed n plus padding
   
   cats <- levels(df$overarching_category)
   color_map <- setNames(RColorBrewer::brewer.pal(length(cats), "Set1"), cats)
@@ -994,8 +698,6 @@ estimate_params <- function(df, df_meta, n_pts, main_title, fn, plot_type = "cro
       meta_str <- ''
       alpha <- 0.7
     }
-    
-    fitlines_str <- '__fits'
     
     p <- ggplot(df, aes_string(x = "x_plot", y = y_var, color = "overarching_category")) +
       geom_point(size = 1.5, alpha = alpha, stroke = 0) +
@@ -1018,15 +720,14 @@ estimate_params <- function(df, df_meta, n_pts, main_title, fn, plot_type = "cro
       geom_hline(yintercept = 0, linetype = "dashed", color = "black", linewidth = 0.3)
     
     if (!is.null(y_limits)) {
-      # p <- p + scale_y_continuous(limits = y_limits, expand = c(0, 0))
       p <- p + coord_cartesian(ylim = y_limits)
     }
     
     for (cat in unique_cats) {
       pred_mat <- predicted_y[[cat]]
-      if (!is.null(pred_mat) && is.matrix(pred_mat) && all(c("fit","lwr","upr") %in% colnames(pred_mat)) && nrow(pred_mat) == length(ndivk__seq)) {
+      if (!is.null(pred_mat) && is.matrix(pred_mat) && all(c("fit","lwr","upr") %in% colnames(pred_mat)) && nrow(pred_mat) == length(x_pred)) {
         pred_df <- data.frame(
-          x_plot = ndivk__seq,
+          x_plot = x_pred,
           fit = pred_mat[,"fit"],
           lwr = pred_mat[,"lwr"],
           upr = pred_mat[,"upr"],
@@ -1047,8 +748,7 @@ estimate_params <- function(df, df_meta, n_pts, main_title, fn, plot_type = "cro
         geom_text_repel(data = df_meta, aes_string(x = "x_plot", y = y_var, label = "label"), size = 2.2, segment.size = 0.3, force = 10, max.overlaps = Inf)
     }
     
-    fn_plot <- fn
-    this_fn <- paste0(fn_plot, "__fits", meta_str, '.pdf')
+    this_fn <- paste0(fn, "__fits", meta_str, '.pdf')
     if (save_plots) {
       ggsave(this_fn, plot = p, width = fit_base_width, height = fit_base_height)
     } else {
@@ -1061,12 +761,6 @@ estimate_params <- function(df, df_meta, n_pts, main_title, fn, plot_type = "cro
       write.csv(df$shapiro, file=paste0(fn, '_shapiro.csv'), row.names=TRUE)
     }
   }
-  
-  # save res Rdata
-  this_fn <- paste0(fn, '_res.Rdata')
-  save(res, file = this_fn)
-  
-  return(res)
 }
 
 
@@ -1076,7 +770,6 @@ plot_densities <- function(res, res_mv,  n_pts, fn_basedir, cat_colors, save_plo
   
   print('Making density plots')
   cats <- unique(rownames(res))
-  # cat_colors <- RColorBrewer::brewer.pal(length(cats), "Set1")
   
   # params
   density_cfg <- plot_params$density
@@ -1122,7 +815,7 @@ plot_densities <- function(res, res_mv,  n_pts, fn_basedir, cat_colors, save_plo
       
       if (do_mv) {
         
-        for (name in names(res_mv[cat, ])) {
+        for (name in intersect(c("est", "lwr", "upr"), names(res_mv))) {
           
           mu <- res_mv[cat, name]
           if (!is.na(mu) && mu < 0) {
@@ -1143,13 +836,6 @@ plot_densities <- function(res, res_mv,  n_pts, fn_basedir, cat_colors, save_plo
         }
         
       } else {
-        # vars <- c(res[cat,"lwr"], res[cat,"est"], res[cat,"upr"])
-        # vars <- pmax(vars, 0) # no negative variances
-        # sigmas <- sqrt(vars)
-        # # print(sigmas)
-        # names(sigmas) <- c('lwr','est','upr')
-        # sigmas_master <- rbind(sigmas_master, sigmas)
-        
         res[res < 0] <- 0 # no negative variances
         sigmas_master <- sqrt(res)
         sigmas <- sigmas_master[cat, ]
@@ -1163,17 +849,13 @@ plot_densities <- function(res, res_mv,  n_pts, fn_basedir, cat_colors, save_plo
           if (s > 0) {
             y <- dnorm(d, mean = 0, sd = s)
           } else {
-            # point mass at 0 with exponential taper toward the midpoint so it plots nicely
-            # note that these are arbitrary values set so point mass shows up for plots with ymax=~3 - ymax=~8
+            # point mass at 0 with an exponential taper so it plots nicely (arbitrary values: visible for ymax ~3-8)
             y <- rep(0, length(d))
             midpt <- ceiling(length(d)/2)
             max_density <- 30
             n_taper <- 70
             weights <- exp(seq(log(0.1), log(1), length.out = n_taper))
             y[(midpt - n_taper/2 + 1):(midpt + n_taper/2)] <- max_density * weights
-            # weights <- exp(seq(log(0.1), log(1), length.out = n_taper))
-            # y[(midpt - n_taper + 1):midpt] <- max_density * weights
-            # y[(midpt + 1):(midpt + n_taper)] <- max_density * rev(weights)
           }
           
           density_list[[length(density_list)+1]] <- data.frame(
@@ -1188,12 +870,7 @@ plot_densities <- function(res, res_mv,  n_pts, fn_basedir, cat_colors, save_plo
       }
     }
     
-    # if (!do_mv) {
-    # sigmas_master <- as.data.frame(sigmas_master)
-    # rownames(sigmas_master) <- cats
     # TODO: can probably just use res, instead of recreating and renaming sigmas_master
-    # }
-    
     
     density_df <- do.call(rbind, density_list)
     
@@ -1251,14 +928,11 @@ plot_densities <- function(res, res_mv,  n_pts, fn_basedir, cat_colors, save_plo
         scale_fill_manual(values = cat_colors, guide = "none") +
         scale_y_continuous(limits = c(0, max(density_df %>% filter(category == cat, sigma_type == "est") %>% pull(density), na.rm = TRUE))) +
         scale_x_continuous(breaks = xbreaks) +
-        # labs(title = cat) +
         labs(title = cat, x = "Cohen's d", y = "Density") +
         theme_classic() +
         theme(legend.position = "none",
               axis.text.x = element_text(angle = xtick_angle, vjust = vjust, hjust = hjust, size = axis_text_size),
               axis.text.y = element_text(size = axis_text_size),
-              # axis.title.x = element_text(size = axis_title_size),
-              # axis.title.y = element_text(size = axis_title_size)
               axis.title.x = element_blank(),
               axis.title.y = element_blank()
         )
@@ -1277,28 +951,6 @@ plot_densities <- function(res, res_mv,  n_pts, fn_basedir, cat_colors, save_plo
                                          legend.justification = c("left", "top"),
                                          legend.background = element_rect(fill = "white", color = "grey80"))
     }
-    #&
-      # theme(legend.position = c(0.02, 0.98), 
-      #       legend.justification = c("left", "top"),
-      #       legend.background = element_rect(fill = "white", color = "grey80"))
-    
-    # p_density_panel <- ggplot(density_df, aes(x = d, y = density, color = overarching_category, fill = overarching_category, linetype = sigma_type)) +
-    #   geom_ribbon(aes(ymin = 0, ymax = density,
-    #                   alpha = ifelse(sigma_type == "est", 0.35, 0)),
-    #               colour = NA, inherit.aes = TRUE, show.legend = FALSE) +
-    #   geom_line(size = 1) +
-    #   facet_wrap(~category, nrow = nrow, scales = "free_y") +
-    #   scale_color_manual(values = cat_colors) + # remap line colors
-    #   scale_fill_manual(values = cat_colors) + # remap fill colors
-    #   labs(title = "Density Curves by Category", x = "Cohen's d", y = "Density", color = "Category", linetype = "Sigma Type") +
-    #   theme_bw() +
-    #   coord_cartesian(xlim = xlim) +
-    #   theme(
-    #     legend.position = c(0.02, 0.98),
-    #     legend.justification = c("left", "top"),
-    #     legend.background = element_rect(fill = "white", color = "grey80"),
-    #     legend.key.size = unit(0.7, "lines")
-    #   )
     if (save_plots) {
       ggsave(paste0(fn_basedir, 'density__panels',mv_suffix,'.pdf'), p_density_panel, width = panel_width, height = panel_height)
     } else {
@@ -1425,6 +1077,8 @@ plot_average_power <- function(df, do_mv = FALSE, cat_colors, fn_basedir, save_p
   print("Making power plots")
   power_cfg <- plot_params$power
   do_horizontal_panels <- power_cfg$do_horizontal_panels
+  axis_text_size <- power_cfg$axis_text_size
+  axis_title_size <- power_cfg$axis_title_size
   
   title <- if (do_mv) "Average Power by Category (Multivariate)" else "Average Power by Category"
   filename <- if (do_mv) 'power_panels_mv.pdf' else 'power_panels.pdf'
@@ -1452,7 +1106,10 @@ plot_average_power <- function(df, do_mv = FALSE, cat_colors, fn_basedir, save_p
     labs(title = title, x = "Sqrt Sample Size", y = "Average Power", color = "Category", linetype = "Correction Type") +
     theme_classic() +
     theme(
-      axis.text.x = element_text(angle = 45, hjust = 1),
+      axis.text.x = element_text(angle = 45, hjust = 1, size = axis_text_size),
+      axis.text.y = element_text(size = axis_text_size),
+      axis.title.x = element_blank(),
+      axis.title.y = element_blank(),
       strip.text = element_blank(),
       strip.background = element_blank(),
       legend.position = "none"
@@ -1505,8 +1162,6 @@ plot_proportion_detectable <- function(df, do_mv = FALSE, cat_colors, fn_basedir
     theme(
       axis.text.x = element_text(angle = 45, hjust = 1, size = axis_text_size),
       axis.text.y = element_text(size = axis_text_size),
-      # axis.title.x = element_text(size = axis_title_size),
-      # axis.title.y = element_text(size = axis_title_size),
       axis.title.x = element_blank(),
       axis.title.y = element_blank(),
       strip.text = element_blank(),
@@ -1544,15 +1199,12 @@ plot_proportion_difference <- function(sigmas_master, phi2, cat_colors, fn_based
   
   for (cat in cats) {
     
-    # # set number of groups
+    # number of groups
     if (grepl("task", cat)) {
       n_groups <- 1
     } else {
       n_groups <- 2
     }
-    
-    # this_sigma_uncorrected <- sqrt(sigmas_master[cat, "est"]^2 + n_groups^2 * phi2 / n)
-    # this_sigma <- sigmas_master[cat, "est"]
     
     #preallocate
     proportion_detectable_tmp <- data.frame(n = n_vector, overarching_category = cat)
@@ -1563,15 +1215,6 @@ plot_proportion_difference <- function(sigmas_master, phi2, cat_colors, fn_based
     proportion_detectable_tmp$uncorrected <- sapply(n_vector, function(n) proportion_detectable(alpha, 1-target_power, 0, sigmas_master[cat, "est"]*sqrt(n/n_groups^2),n_groups,n_sides))
     proportion_detectable_tmp__uncorrected$uncorrected <- sapply(n_vector, function(n) proportion_detectable(alpha, 1-target_power, 0, sqrt(sigmas_master[cat, "est"]^2 + n_groups^2 * phi2[cat, "phi2_est"] / n)*sqrt(n/n_groups^2),n_groups,n_sides))
     diff_detections_tmp$uncorrected <- proportion_detectable_tmp$uncorrected - proportion_detectable_tmp__uncorrected$uncorrected
-    
-    # proportion_detectable_tmp$bonferroni <- sapply(n_vector, function(n) proportion_detectable(alpha/k, 1-target_power, 0, this_sigma*sqrt(n/n_groups^2),n_groups,n_sides))
-    # proportion_detectable_tmp$fdr <- sapply(n_vector, function(n) BH_proportion_detectable(0, alpha, 1-target_power, 0, this_sigma*sqrt(n/n_groups^2),n_groups,n_sides))
-    
-    
-    
-    # Scenario 2: if you plan for the strongest effect size (take top 10%)
-    # prop_detect_est_strong <- proportion_detectable(alpha = 0.05, power = 0.8, mu = 0, sigma = sigma_uncorrected*sqrt(n/n_groups), n_groups = n_groups, n_sides = 2)
-    # prop_detect_actual_strong <- proportion_detectable(alpha = 0.05, power = 0.8, mu = 0, sigma = sigma_actual*sqrt(n/n_groups), n_groups = n_groups, n_sides = 2)
     
     diff_detections_tmp <- diff_detections_tmp %>%
       pivot_longer(

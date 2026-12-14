@@ -12,7 +12,7 @@
 project_dir <- "/Users/stephanienoble/Library/CloudStorage/GoogleDrive-s.noble@northeastern.edu/My Drive/Lab/Tasks-Ongoing/-K99/Effect_Size/"
 scripts_dir <- paste0(project_dir, "scripts/crossbrain_effects/missed_effects/")
 out_master_dir <- paste0(project_dir, "manuscript/figures/plots/missed_effects/")
-crossbrain_effect_estimator_script <- paste0(project_dir, "scripts/crossbrain_effects/crossbrain_effect_estimator.R")
+effex_mude_pipeline_script <- paste0(project_dir, "scripts/crossbrain_effects/effex_mude_pipeline.R")
 effect_size_estimate_data <- paste0(project_dir, "manuscript/figures/plots/crossbrain_effects/pooling.none.motion.regression.mv.none/point_res.Rdata")
 
 # libraries
@@ -20,13 +20,13 @@ library(MASS)
 library(ggplot2)
 library(reshape2)
 library(pwr)
-source(crossbrain_effect_estimator_script)
+source(effex_mude_pipeline_script)
 source(paste0(scripts_dir, "do_simulation.R"))
 source(paste0(scripts_dir, "plot_results_single.R"))
 source(paste0(scripts_dir, "plot_results.R"))
 
 all_outcome_categories <- c("psychological", "physical", "task activation", "task connectivity")
-all_target_effect_type__from_basis <- c("same_sample", "max", "mean_without_selection")
+all_target_effect_type__from_basis <- c("same_sample") #"same_sample"
 
 run_outcome_categories <- all_outcome_categories
 run_target_effect_type__from_basis <- all_target_effect_type__from_basis
