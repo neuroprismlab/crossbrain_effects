@@ -10,13 +10,13 @@ library(bayesmeta)
 
 ### Set params & filenames
 pooling_type <- "none"
-motion_type <- "threshold"
+motion_type <- "regression"
 multi_string <- "multi" # "multi" or "mv\\.none"
 use_high_sample_size_only <- FALSE
 
 # /Users/stephanienoble/
 data_dir <- '/Users/stephanienoble/Library/CloudStorage/GoogleDrive-s.noble@northeastern.edu/My\ Drive/Lab/xMore/Software/scripts/R/myscripts/effect_size/BrainEffeX_utils/inst/meta/'
-results_dir_master <- '/Users/stephanienoble/Library/CloudStorage/GoogleDrive-s.noble@northeastern.edu/My\ Drive/Lab/Tasks-Ongoing/-K99/Effect_Size/manuscript/figures/plots/crossbrain_effects__spatial_extent_d2/'
+results_dir_master <- '/Users/stephanienoble/Library/CloudStorage/GoogleDrive-s.noble@northeastern.edu/My\ Drive/Lab/Tasks-Ongoing/-K99/Effect_Size/manuscript/figures/plots/crossbrain_effects__spatial_extent/'
 
 # name results_dir based on motion and pooling
 results_dir <- paste0(results_dir_master, "pooling.", pooling_type, ".motion.", motion_type, "/")
@@ -510,11 +510,13 @@ combine_category_df <- function(spatial_extents, category, prefix = "model_param
   vecs <- lapply(models, function(m) to_named_vec(m[[category]]))
   
   rn <- Reduce(union, lapply(vecs, names))
-  mat <- sapply(vecs, function(v) {
+  # category absent at every extent (e.g., task categories under regression): keep NA rows so downstream plots still work
+  if (length(rn) == 0) rn <- c("est", "lwr", "upr")
+  mat <- do.call(cbind, lapply(vecs, function(v) {
     out <- setNames(rep(NA_real_, length(rn)), rn)
     out[names(v)] <- v
     out
-  }, simplify = "matrix")
+  }))
   
   colnames(mat) <- spatial_extents
   as.data.frame(mat, check.names = FALSE)  # keeps "05", "10", etc.
@@ -669,19 +671,21 @@ log_differences <- function(df, do_r2, results_dir) {
   }))
   
   diff_df <- all_df %>%
-    filter(extent %in% c(5, 50)) %>%
+    filter(extent %in% c(5, 25, 50)) %>%
     select(category, extent, est) %>%
     pivot_wider(names_from = extent, values_from = est) %>%
-    mutate(diff = `50` - `5`) %>%
-    mutate(percent_increase = (`50` - `5`) / abs(`5`) * 100)
+    mutate(diff_50 = `50` - `5`, diff_25 = `25` - `5`) %>%
+    mutate(percent_increase_50 = (`50` - `5`) / abs(`5`) * 100,
+           percent_increase_25 = (`25` - `5`) / abs(`5`) * 100)
+  
   
   if (do_r2) {
     d2r2 <- function(d) { ifelse(d < 0, 0, d^2 / (d^2 + 4)) } # standard conversion a la hauselin
     diff_df <- diff_df %>%
-      mutate(`5` = d2r2(`5`), `50` = d2r2(`50`), diff = d2r2(diff))
+      mutate(`5` = d2r2(`5`), `25` = d2r2(`25`), `50` = d2r2(`50`))
   }
   
-  write.csv(diff_df, file = paste0(results_dir, "model_params_diff_50_minus_05_", ifelse(do_r2, "r2", "d"), ".csv"), row.names = FALSE)
+  write.csv(diff_df, file = paste0(results_dir, "model_params_", ifelse(do_r2, "r2", "d"), ".csv"), row.names = FALSE)
 }
     
 # make overlapping plot
