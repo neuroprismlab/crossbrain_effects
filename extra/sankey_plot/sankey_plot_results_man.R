@@ -1,84 +1,108 @@
-library(ggforce)
-# ?geom_parallel_sets
-
-# from example: keeping link color constant https://stackoverflow.com/questions/57506648/is-there-an-option-to-keep-the-same-color-for-nodes-with-the-same-label-sankey
-# data <- reshape2::melt(Titanic)
-# data <- gather_set_data(data, 1:4)
-# 
-# ggplot(data, aes(x, id = id, split = y, value = value)) +
-#   geom_parallel_sets(aes(fill = Sex), alpha = 0.3, axis.width = 0.1) +
-#   geom_parallel_sets_axes(aes(fill=y), axis.width = 0.1) +
-#   geom_parallel_sets_labels(colour = 'white')
-
-
-# create simple dataset that replicates titanic dataset
+# Sankey plot for EffeX studies
 
 library(dplyr)
-data2 <- data.frame(
-  dataset = c("ABCD", "ABCD", "ABCD", "hbn", "hbn", "1. hcp", "1. hcp", "pnc", "pnc", "pnc"),
-  type = c("1. fc", "1. fc", "1. fc", "1. fc", "1. fc", "1. fc", "act", "1. fc",  "1. fc", "1. fc"),
-  statistic = c("r", "r", "t", "r", "r", "r", "t2", "r",  "r", "r"),
-  condition1 = c("rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"),
-  condition2 = c("age", "bmi", "iq","nihtoolbox", "srs", "age","age", "age", "age", "age"),
-  n_subs = c('>1500', '>1500', '>1500', '>400', '>400', '>1000', '>1000', '>400', '>400', '>400'),
-  condition_category = c("1. demographic", "physical", "cognitive","cognitive", "psychiatric", "1. demographic","1. demographic", "1. demographic", "1. demographic", "1. demographic")
-  )
-
-# TODO: the numbers are a workaround to plit in the order I want, since geom_parallel_sets plots in alphabetical order
-# TODO: figure out reordering for plot. The below releveling does not work...
-# data2$dataset <- factor(data2$dataset, levels = c("hcp", "ABCD", "hbn", "pnc"))
+library(ggforce)
+library(reshape2)
+library(RColorBrewer)
 
 
-# for data2, tabulate number of studies in each combination of categories then make it long - needed for sankey plotting
-data2 <- data2 %>% 
-  group_by(dataset, n_subs, type, statistic, condition_category) %>% 
-  summarise(n = n())
-data2 <- reshape2::melt(data2)
-data2 <- gather_set_data(data2, 1:5)
+#########
+data <- v$study
 
-ggplot(data2, aes(x, id = id, split = y, value = value)) +
+# sample size
+for (i in 1:nrow(data)) {
+  study_name <- data$name[i]
+  if (study_name %in% names(v$data)) {
+    study_data <- v$data[[study_name]]
+    if (!is.null(study_data$pooling.none.motion.regression.mv.none$n)) {
+      data$n[i] <- study_data$pooling.none.motion.regression.mv.none$n
+    } else if (!is.null(study_data$pooling.none.motion.regression.mv.none$n1) && !is.null(study_data$pooling.none.motion.regression.mv.none$n2)) {
+      data$n[i] <- study_data$pooling.none.motion.regression.mv.none$n1 + study_data$pooling.none.motion.regression.mv.none$n2
+    } else {
+      data$n[i] <- NA
+    }
+    if (!is.nan(study_data$pooling.none.motion.regression.mv.none$n1)) {
+    print(paste0("Study ", study_name, " has n1: ", study_data$pooling.none.motion.regression.mv.none$n1, " and n2: ", study_data$pooling.none.motion.regression.mv.none$n2, ", (n1+n2)/(n1*n2) vs 4/(n1+n2) = " , (study_data$pooling.none.motion.regression.mv.none$n1 + study_data$pooling.none.motion.regression.mv.none$n2)/(study_data$pooling.none.motion.regression.mv.none$n1 * study_data$pooling.none.motion.regression.mv.none$n2), " vs ", 4/(study_data$pooling.none.motion.regression.mv.none$n1 + study_data$pooling.none.motion.regression.mv.none$n2)))
+    }
+    
+  } else {
+    data$n[i] <- NA
+  }
+}
+
+# map n -> n_subs based on the cutpoints 100, 400, 1000, 1500, 35000
+data$n_subs <- cut(as.numeric(data$n), breaks = c(100, 400, 1000, 1500, 35000, Inf), labels = c(">100", ">400", ">1000", ">1500", ">35000"), right = TRUE)
+
+data$dataset <- toupper(data$dataset)
+
+# add overarching
+data <- data %>%
+  mutate(overarching_category = case_when(
+    category %in% c("biometric", "sex (demographic)", "age (demographic)") ~ "physical",
+    category %in% c("cognitive", "psychiatric") ~ "psychological",
+    # category == "cognitive (task)" ~ "task (within-sub)",
+    category == "cognitive (task)" & !grepl("voxel", ref) ~ "task connectivity",
+    category == "cognitive (task)" & grepl("voxel", ref) ~ "task activation",
+    TRUE ~ "other"
+  ))
+data$overarching_category <- as.factor(data$overarching_category)
+data$category <- gsub("\\(demographic\\)", "", data$category)
+
+study_count <- data %>%
+  count(dataset) %>%
+  arrange(desc(n))
+
+data$dataset <- factor(data$dataset, levels = study_count$dataset)
+data$n_subs <- factor(data$n_subs, levels = unique(data$n_subs[order(match(data$dataset, levels(data$dataset)))]))
+
+data <- data %>%
+  select(dataset, n_subs, map_type, orig_stat_type, category, overarching_category) %>%
+  group_by(dataset, n_subs, map_type, orig_stat_type, category, overarching_category) %>%
+  summarise(n = n(), .groups = 'drop')
+
+data <- reshape2::melt(data)
+
+data$map_type <- as.factor(data$map_type)
+data$category <- as.factor(data$category)
+
+
+# Use gather_set_data from ggforce to prepare data for parallel sets plot
+# data <- gather_set_data(data, 1:5)
+data <- gather_set_data(data, 1:6) # include overarching
+
+# custom_colors <- c("ABCD" = "#66c2a5", "HBN" = "#fc8d62", "HCP" = "#8da0cb", "PNC" = "#e78ac3", "SLIM" = "#a6d854", "UKB" = "#ffd92f")
+custom_colors <- c("ABCD" = "#66c2a5", "HBN" = "#fc8d62", "HCP" = "#a6d854", "HCP_EP" = "#ffd92f", "PNC" = "#e78ac3", "SLIM" = "#8da0cb", "UKB" = "blue")
+remaining_categories <- setdiff(unique(data$y), names(custom_colors))
+color_palette <- colorRampPalette(brewer.pal(12, "Set3"))(length(remaining_categories))
+remaining_colors <- setNames(color_palette, remaining_categories)
+all_colors <- c(custom_colors, remaining_colors)
+
+# Make factor and reorder in order to control plot order
+specific_levels <- c("HCP_EP", "HBN", "SLIM", "HCP", "PNC", "ABCD", "UKB", ">100", ">400", ">1000", ">1500", ">35000","t","t2","r","cognitive (task)","cognitive","psychiatric","biometric","age","sex","task connectivity", "task activation","psychological","physical")
+
+# combine w remaining variables
+combined_levels <- c(specific_levels, setdiff(levels(factor(data$y)), specific_levels))
+data$y <- factor(data$y, levels = combined_levels)
+
+ggplot(data, aes(x, id = id, split = y, value = value)) +
   geom_parallel_sets(aes(fill = dataset), alpha = 0.3, axis.width = 0.1) +
-  geom_parallel_sets_axes(aes(fill=y), axis.width = 0.1) +
-  geom_parallel_sets_labels(colour = 'white')
+  geom_parallel_sets_axes(aes(fill = y), alpha = 0.7, axis.width = 0.1) +
+  geom_parallel_sets_labels(colour = 'black', cex = 5, fontface = 'bold', angle = '0', hjust = 0, nudge_x = 0.08) +
+  theme_minimal() +
+  theme(panel.grid = element_blank(), legend.position = "none", plot.margin = margin(0, 90, 0, -20), axis.text.x = element_blank(),  axis.title.x = element_blank()) +
+  scale_fill_manual(values = all_colors) +
+  coord_cartesian(clip = "off")
 
+# save
+fn <- paste0("~/Desktop/sankey_", format(Sys.Date(), "%m-%d-%y"), ".png")
+ggsave(fn, width = 12, height = 6, dpi = 300)
 
+# also save summaries from data
+fn <- paste0("~/Desktop/sankey_summary_", format(Sys.Date(), "%m-%d-%y"), ".csv")
 
+# write counts for sankey plot
+data_summary <- data %>%
+  group_by(x, y) %>%
+  summarise(total = sum(value), .groups = 'drop')
 
-
-
-# # OLD EXAMPLE:
-#
-# library(networkD3)
-# 
-# # Create a data frame of nodes
-# nodes <- data.frame(
-#   name = c("45 Studies", "Dataset 1", "Dataset 2", "Age Range 1", "Age Range 2")
-# )
-# 
-# # Create a data frame of links
-# links <- as.data.frame(matrix(c(
-#   0, 1, 22, 1, # 22 studies from "45 Studies" to "Dataset 1", group 1
-#   0, 2, 23, 2, # 23 studies from "45 Studies" to "Dataset 2", group 2
-#   1, 3, 15, 1, # 15 studies from "Dataset 1" to "Age Range 1", group 1
-#   1, 4, 7, 1,  # 7 studies from "Dataset 1" to "Age Range 2", group 1
-#   2, 3, 10, 2, # 10 studies from "Dataset 2" to "Age Range 1", group 2
-#   2, 4, 13, 2  # 13 studies from "Dataset 2" to "Age Range 2", group 2
-# ), ncol = 4, byrow = TRUE))
-# 
-# # Name the columns in the links data frame
-# names(links) <- c("source", "target", "value", "group")
-# 
-# # Create a color scale
-# colourScale <- brewer.pal(2, "Set1")
-# 
-# # Create the Sankey plot
-# sankeyNetwork(Links = links, Nodes = nodes, Source = "source",
-#               Target = "target", Value = "value", NodeID = "name",
-#               units = "Studies", fontSize = 12, nodeWidth = 30)
-# 
-# sankeyNetwork(Links = links, Nodes = nodes, Source = "source",
-#               Target = "target", Value = "value", NodeID = "name",
-#               units = "Studies", fontSize = 12, nodeWidth = 30,
-#               LinkGroup = "group")
-# 
-
+ write.csv(data_summary, fn, row.names = FALSE)
