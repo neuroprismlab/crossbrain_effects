@@ -16,7 +16,7 @@ source(file.path(dirname(script_path), 'effex_mude_pipeline.R'))
 estimate <- 'd' # only works for d currently, need to fix calculate_effex/effect_size/scripts/checker.R to work for r_sq
 pooling_methods <- c('none','net')
 motion_methods <- c('none','regression','threshold') # motion method for other tests
-use_bayesian_fit <- TRUE  # set TRUE to use bmr (bayesmeta) instead of rma.mv (metafor), noting that bmr has no equivalent of the category/dataset_nested nesting
+use_bayesian_fit <- FALSE  # set TRUE to use bmr (bayesmeta) instead of rma.mv (metafor), noting that bmr has no equivalent of the category/dataset_nested nesting
 more_study_summaries <- TRUE
 save_plots <- TRUE # whether to save the plots
 get_data_from_OSF <- FALSE
